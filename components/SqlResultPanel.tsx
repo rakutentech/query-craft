@@ -13,15 +13,17 @@ import {
 } from '@tanstack/react-table';
 import { Card, CardHeader, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import { X, ChevronDown, ChevronUp, Download } from "lucide-react";
-import { 
+import { X, ChevronDown, ChevronUp, Download, BarChart2, Table } from "lucide-react";
+import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import dynamic from 'next/dynamic';
+
+const ChartPanel = dynamic(() => import('./ChartPanel'), { ssr: false });
 
 interface QueryResult {
   [key: string]: any;
@@ -41,6 +43,7 @@ interface SqlResultPanelProps {
 export default function SqlResultPanel({ results, onClose, hasError = false }: SqlResultPanelProps) {
   const [sorting, setSorting] = useState<SortingState>([]);
   const [pageSize, setPageSize] = useState(10);
+  const [activeTab, setActiveTab] = useState<'table' | 'chart'>('table');
 
   // Always create the column helper regardless of results
   const columnHelper = createColumnHelper<any>();
@@ -180,10 +183,32 @@ export default function SqlResultPanel({ results, onClose, hasError = false }: S
           </h2>
           <div className="flex items-center gap-2">
             {Array.isArray(results) && results.length > 0 && (
-              <Button variant="outline" size="sm" onClick={exportToCsv}>
-                <Download className="h-4 w-4 mr-1" />
-                Export CSV
-              </Button>
+              <>
+                <div className="flex rounded-md border border-gray-200 dark:border-gray-700 overflow-hidden">
+                  <Button
+                    variant={activeTab === 'table' ? 'default' : 'ghost'}
+                    size="sm"
+                    className="rounded-none h-8 px-3"
+                    onClick={() => setActiveTab('table')}
+                  >
+                    <Table className="h-4 w-4 mr-1" />
+                    Table
+                  </Button>
+                  <Button
+                    variant={activeTab === 'chart' ? 'default' : 'ghost'}
+                    size="sm"
+                    className="rounded-none h-8 px-3"
+                    onClick={() => setActiveTab('chart')}
+                  >
+                    <BarChart2 className="h-4 w-4 mr-1" />
+                    Chart
+                  </Button>
+                </div>
+                <Button variant="outline" size="sm" onClick={exportToCsv}>
+                  <Download className="h-4 w-4 mr-1" />
+                  Export CSV
+                </Button>
+              </>
             )}
             <Button variant="ghost" size="icon" onClick={onClose}>
               <X className="h-4 w-4" />
@@ -224,6 +249,9 @@ export default function SqlResultPanel({ results, onClose, hasError = false }: S
         </CardContent>
       ) : (
         <CardContent className="flex-1 p-0 overflow-hidden">
+          {activeTab === 'chart' ? (
+            <ChartPanel data={results as Record<string, any>[]} />
+          ) : (
           <div className="flex flex-col h-full">
             <div className="flex-1 overflow-hidden">
               <div className="h-full overflow-auto">
@@ -332,6 +360,7 @@ export default function SqlResultPanel({ results, onClose, hasError = false }: S
               </div>
             </div>
           </div>
+          )}
         </CardContent>
       )}
     </Card>
