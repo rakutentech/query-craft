@@ -173,13 +173,20 @@ export default function SettingsPage() {
         errors[`projectName-${index}`] = "Project name is required";
       if (!conn.dbDriver)
         errors[`dbDriver-${index}`] = "Database driver is required";
-      if (!conn.dbHost) errors[`dbHost-${index}`] = "Host is required";
-      if (!conn.dbPort) errors[`dbPort-${index}`] = "Port is required";
-      if (!conn.dbUsername)
-        errors[`dbUsername-${index}`] = "Username is required";
-      if (!conn.dbPassword)
-        errors[`dbPassword-${index}`] = "Password is required";
-      if (!conn.dbName) errors[`dbName-${index}`] = "Database name is required";
+      
+      if (conn.dbDriver === "prisma") {
+        if (!conn.schema) {
+          errors[`schema-${index}`] = "Prisma schema content is required";
+        }
+      } else {
+        if (!conn.dbHost) errors[`dbHost-${index}`] = "Host is required";
+        if (!conn.dbPort) errors[`dbPort-${index}`] = "Port is required";
+        if (!conn.dbUsername)
+          errors[`dbUsername-${index}`] = "Username is required";
+        if (!conn.dbPassword)
+          errors[`dbPassword-${index}`] = "Password is required";
+        if (!conn.dbName) errors[`dbName-${index}`] = "Database name is required";
+      }
     });
 
     const { selectedProvider, config } = providerConfig;
@@ -839,6 +846,7 @@ export default function SettingsPage() {
                         <SelectItem value="mysql">MySQL</SelectItem>
                         <SelectItem value="postgresql">PostgreSQL</SelectItem>
                         <SelectItem value="mariadb">MariaDB</SelectItem>
+                        <SelectItem value="prisma">Prisma</SelectItem>
                       </SelectContent>
                     </Select>
                     {formErrors[`dbDriver-${index}`] && (
@@ -847,94 +855,98 @@ export default function SettingsPage() {
                       </p>
                     )}
                   </div>
-                  <div>
-                    <RequiredLabel htmlFor={`dbHost-${index}`}>Host</RequiredLabel>
-                    <Input
-                      id={`dbHost-${index}`}
-                      value={connection.dbHost}
-                      onChange={(e) =>
-                        handleDatabaseInputChange(index, "dbHost", e.target.value.trim())
-                      }
-                      placeholder="e.g., localhost, 127.0.0.1"
-                      required
-                    />
-                    {formErrors[`dbHost-${index}`] && (
-                      <p className="text-red-500 text-sm mt-1">
-                        {formErrors[`dbHost-${index}`]}
-                      </p>
-                    )}
-                  </div>
-                  <div>
-                    <RequiredLabel htmlFor={`dbPort-${index}`}>Port</RequiredLabel>
-                    <Input
-                      id={`dbPort-${index}`}
-                      value={connection.dbPort}
-                      onChange={(e) =>
-                        handleDatabaseInputChange(index, "dbPort", e.target.value.trim())
-                      }
-                      placeholder="e.g., 3306, 5432"
-                      required
-                    />
-                    {formErrors[`dbPort-${index}`] && (
-                      <p className="text-red-500 text-sm mt-1">
-                        {formErrors[`dbPort-${index}`]}
-                      </p>
-                    )}
-                  </div>
-                  <div>
-                    <RequiredLabel htmlFor={`dbUsername-${index}`}>Username</RequiredLabel>
-                    <Input
-                      id={`dbUsername-${index}`}
-                      value={connection.dbUsername}
-                      onChange={(e) =>
-                        handleDatabaseInputChange(
-                          index,
-                          "dbUsername",
-                          e.target.value.trim()
-                        )
-                      }
-                      placeholder="Enter database username"
-                      required
-                    />
-                    {formErrors[`dbUsername-${index}`] && (
-                      <p className="text-red-500 text-sm mt-1">
-                        {formErrors[`dbUsername-${index}`]}
-                      </p>
-                    )}
-                  </div>
-                  <div>
-                    <RequiredLabel htmlFor={`dbPassword-${index}`}>Password</RequiredLabel>
-                    <Input
-                      id={`dbPassword-${index}`}
-                      type="password"
-                      value={connection.dbPassword}
-                      onChange={(e) =>
-                        handleDatabaseInputChange(
-                          index,
-                          "dbPassword",
-                          e.target.value.trim()
-                        )
-                      }
-                      placeholder="Enter database password"
-                      required
-                    />
-                    {formErrors[`dbPassword-${index}`] && (
-                      <p className="text-red-500 text-sm mt-1">
-                        {formErrors[`dbPassword-${index}`]}
-                      </p>
-                    )}
-                  </div>
-                  <div>
-                    <RequiredLabel htmlFor={`dbName-${index}`}>Database Name</RequiredLabel>
-                    <Input
-                      id={`dbName-${index}`}
-                      value={connection.dbName}
-                      onChange={(e) =>
-                        handleDatabaseInputChange(index, "dbName", e.target.value.trim())
-                      }
-                      placeholder="Enter database name"
-                    />
-                  </div>
+                  {connection.dbDriver !== "prisma" && (
+                    <>
+                      <div>
+                        <RequiredLabel htmlFor={`dbHost-${index}`}>Host</RequiredLabel>
+                        <Input
+                          id={`dbHost-${index}`}
+                          value={connection.dbHost}
+                          onChange={(e) =>
+                            handleDatabaseInputChange(index, "dbHost", e.target.value.trim())
+                          }
+                          placeholder="e.g., localhost, 127.0.0.1"
+                          required
+                        />
+                        {formErrors[`dbHost-${index}`] && (
+                          <p className="text-red-500 text-sm mt-1">
+                            {formErrors[`dbHost-${index}`]}
+                          </p>
+                        )}
+                      </div>
+                      <div>
+                        <RequiredLabel htmlFor={`dbPort-${index}`}>Port</RequiredLabel>
+                        <Input
+                          id={`dbPort-${index}`}
+                          value={connection.dbPort}
+                          onChange={(e) =>
+                            handleDatabaseInputChange(index, "dbPort", e.target.value.trim())
+                          }
+                          placeholder="e.g., 3306, 5432"
+                          required
+                        />
+                        {formErrors[`dbPort-${index}`] && (
+                          <p className="text-red-500 text-sm mt-1">
+                            {formErrors[`dbPort-${index}`]}
+                          </p>
+                        )}
+                      </div>
+                      <div>
+                        <RequiredLabel htmlFor={`dbUsername-${index}`}>Username</RequiredLabel>
+                        <Input
+                          id={`dbUsername-${index}`}
+                          value={connection.dbUsername}
+                          onChange={(e) =>
+                            handleDatabaseInputChange(
+                              index,
+                              "dbUsername",
+                              e.target.value.trim()
+                            )
+                          }
+                          placeholder="Enter database username"
+                          required
+                        />
+                        {formErrors[`dbUsername-${index}`] && (
+                          <p className="text-red-500 text-sm mt-1">
+                            {formErrors[`dbUsername-${index}`]}
+                          </p>
+                        )}
+                      </div>
+                      <div>
+                        <RequiredLabel htmlFor={`dbPassword-${index}`}>Password</RequiredLabel>
+                        <Input
+                          id={`dbPassword-${index}`}
+                          type="password"
+                          value={connection.dbPassword}
+                          onChange={(e) =>
+                            handleDatabaseInputChange(
+                              index,
+                              "dbPassword",
+                              e.target.value.trim()
+                            )
+                          }
+                          placeholder="Enter database password"
+                          required
+                        />
+                        {formErrors[`dbPassword-${index}`] && (
+                          <p className="text-red-500 text-sm mt-1">
+                            {formErrors[`dbPassword-${index}`]}
+                          </p>
+                        )}
+                      </div>
+                      <div>
+                        <RequiredLabel htmlFor={`dbName-${index}`}>Database Name</RequiredLabel>
+                        <Input
+                          id={`dbName-${index}`}
+                          value={connection.dbName}
+                          onChange={(e) =>
+                            handleDatabaseInputChange(index, "dbName", e.target.value.trim())
+                          }
+                          placeholder="Enter database name"
+                        />
+                      </div>
+                    </>
+                  )}
                   <div>
                     <Label htmlFor={`tag-${index}`}>Tags</Label>
                     <Input
@@ -956,13 +968,22 @@ export default function SettingsPage() {
                       id={`schema-${index}`}
                       value={connection.schema}
                       onChange={(e) =>
-                        handleDatabaseInputChange(index, "schema", e.target.value.trim())
+                        handleDatabaseInputChange(index, "schema", e.target.value)
                       }
-                      placeholder="Database schema will be displayed here after testing the connection"
-                      disabled
+                      placeholder={
+                        connection.dbDriver === "prisma"
+                          ? "Paste your schema.prisma content here..."
+                          : "Database schema will be displayed here after testing the connection"
+                      }
+                      disabled={connection.dbDriver !== "prisma"}
                       rows={10}
                     />
                   </div>
+                  {formErrors[`schema-${index}`] && (
+                    <p className="text-red-500 text-sm mt-1">
+                      {formErrors[`schema-${index}`]}
+                    </p>
+                  )}
                   {testConnectionResult[index] && (
                     <p
                       className={
