@@ -24,7 +24,7 @@ export function AboutDialog({ open, onOpenChange }: AboutDialogProps) {
         <div className="py-4">
           <ul className="list-disc pl-6 space-y-2">
             <li>Write SQL queries using natural language</li>
-            <li>Connect to multiple database types (MySQL, PostgreSQL, MariaDB)</li>
+            <li>Connect to multiple database types (MySQL, PostgreSQL, MariaDB, and Prisma ORM schemas)</li>
             <li>Save and share your queries</li>
             <li>View query history and results</li>
           </ul>

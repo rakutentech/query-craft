@@ -11,6 +11,7 @@ import { exec } from 'child_process';
 import path from 'path';
 import crypto from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
+import { parsePrismaToDDL } from './schema-parsers';
 
 // Cache for database connection pools
 interface ConnectionPoolCache {
@@ -697,6 +698,17 @@ export async function testDatabaseConnection(connection: DatabaseConnection): Pr
           }
         }
         
+      case "prisma":
+        if (!connection.schema || connection.schema.trim() === "") {
+          throw new Error("Prisma schema is empty");
+        }
+        try {
+          parsePrismaToDDL(connection.schema);
+          return true;
+        } catch (e) {
+          throw new Error(`Invalid Prisma schema syntax: ${(e as Error).message}`);
+        }
+        
       default:
         throw new Error(`Unsupported database driver: ${connection.dbDriver}`);
     }
@@ -826,6 +838,9 @@ export async function executeQuery(sql: string, connectionId: number, userId: st
         pool = mariadbPools[connectionKey].pool;
         result = await pool.query(sql);
         break;
+        
+      case "prisma":
+        throw new Error("Query execution is not supported for schema-only drivers (Prisma)");
         
       default:
         throw new Error(`Unsupported database driver: ${connection.dbDriver}`);
@@ -1120,8 +1135,12 @@ export async function executeQueryStream(sql: string, connectionId: number, user
           'Transfer-Encoding': 'chunked',
         }
       });
+    case "prisma":
+      throw new Error("Query execution is not supported for schema-only drivers (Prisma)");
+
+    default:
+      throw new Error(`Unsupported database driver: ${connection.dbDriver}`);
   }
-    throw new Error(`Unsupported database driver: ${connection.dbDriver}`);
 }
 
 function jsonBigIntReplacer(_key: string, value: any) {
@@ -1235,6 +1254,10 @@ export async function getDatabaseSchema(connection: DatabaseConnection): Promise
         schema = await getPostgreSQLSchema(connection);
         break;
         
+      case "prisma":
+        schema = parsePrismaToDDL(connection.schema);
+        break;
+
       default:
         throw new Error(`Unsupported database driver: ${connection.dbDriver}`);
     }
