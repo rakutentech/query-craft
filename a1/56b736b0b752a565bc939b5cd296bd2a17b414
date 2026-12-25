@@ -1,0 +1,19 @@
+app/lib/db.ts
+  s_b35bf394e44d5d::t_88ff48aa03b8e7 10,110,1333-1334,1336-1351,1353
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a156b736b0b752a565bc939b5cd296bd2a17b414",
+  "prompts": {},
+  "sessions": {
+    "s_b35bf394e44d5d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "599352c8-0596-4547-8ecd-45cc6a47aa4c",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Pulkit Kathuria <kevincobain2000@gmail.com>"
+    }
+  }
+}
