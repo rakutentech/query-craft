@@ -7,7 +7,7 @@ import mysqlStreaming from "mysql2";
 import mysql from "mysql2/promise";
 import mariadb from "mariadb";
 import util from 'util';
-import { exec } from 'child_process';
+import { execFile } from 'child_process';
 import path from 'path';
 import crypto from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
@@ -107,7 +107,7 @@ export interface QueryHistory {
   timestamp: string;
 }
 
-const execPromise = util.promisify(exec);
+const execFilePromise = util.promisify(execFile);
 let sqliteDb: SQLiteDatabase | null = null;
 let mysqlPool: mysql.Pool | null = null;
 
@@ -1330,13 +1330,27 @@ async function getMariaDBSchema(connection: mariadb.Connection, dbName: string):
 }
 
 async function getPostgreSQLSchema(connection: DatabaseConnection): Promise<string> {
-  const { dbHost, dbPort, dbUsername, dbName } = connection;
-  
+  const { dbHost, dbPort, dbUsername, dbName, dbPassword } = connection;
+
   try {
-    const { stdout } = await execPromise(
-      `PGPASSWORD=${connection.dbPassword} pg_dump -h ${dbHost} -p ${dbPort} -U ${dbUsername} -d ${dbName} --schema-only`
+    const port = String(dbPort);
+    if (!/^\d{1,5}$/.test(port)) {
+      throw new Error('Invalid database port');
+    }
+    // No shell is used: arguments are passed as an array, and the --opt=value
+    // form prevents values from being parsed as separate options.
+    const { stdout } = await execFilePromise(
+      'pg_dump',
+      [
+        `--host=${dbHost}`,
+        `--port=${port}`,
+        `--username=${dbUsername}`,
+        `--dbname=${dbName}`,
+        '--schema-only',
+      ],
+      { env: { ...process.env, PGPASSWORD: dbPassword ?? '' } }
     );
-    
+
     return `Database Type: POSTGRESQL\n\n${stdout}`;
   } catch (error) {
     console.error("Error executing pg_dump:", error);
