@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { executeQuery } from '@/app/lib/db';
+import { executeQuery, getUserConnectionById } from '@/app/lib/db';
+import { buildTableFieldsQuery, mapTableFieldsResult } from '@/app/lib/db-metadata';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/app/lib/auth';
 
@@ -8,7 +9,11 @@ export async function GET(request: NextRequest, { params }: { params: { id: stri
         const session = await getServerSession(authOptions);
         const userId = process.env.NEXT_PUBLIC_ENABLE_OAUTH === 'true' ? (session?.user?.id || 'anonymous') : 'anonymous';
 
-        const connectionId = parseInt(params.id);
+        const connectionId = parseInt(params.id, 10);
+        if (isNaN(connectionId)) {
+            return NextResponse.json({ error: 'Invalid connection ID' }, { status: 400 });
+        }
+
         const { searchParams } = new URL(request.url);
         const tableName = searchParams.get('table');
 
@@ -19,16 +24,14 @@ export async function GET(request: NextRequest, { params }: { params: { id: stri
             );
         }
 
-        // Use DESCRIBE to get column information
-        const result = await executeQuery(`DESCRIBE \`${tableName}\`;`, connectionId, userId);
-        const fields = result.map((row: any) => ({
-            name: row.Field || '',
-            type: row.Type || '',
-            nullable: row.Null === 'YES',
-            key: row.Key || '',
-            default: row.Default || null,
-            extra: row.Extra || ''
-        }));
+        const connection = await getUserConnectionById(connectionId, userId);
+        if (!connection) {
+            return NextResponse.json({ error: 'Database connection not found' }, { status: 404 });
+        }
+
+        const query = buildTableFieldsQuery(connection.dbDriver, tableName);
+        const result = await executeQuery(query, connectionId, userId);
+        const fields = mapTableFieldsResult(result);
 
         return NextResponse.json(fields, { status: 200 });
     } catch (error) {

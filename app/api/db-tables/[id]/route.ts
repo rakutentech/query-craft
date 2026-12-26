@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { executeQuery } from '@/app/lib/db';
+import { executeQuery, getUserConnectionById } from '@/app/lib/db';
+import { buildListTablesQuery, mapListTablesResult } from '@/app/lib/db-metadata';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/app/lib/auth';
 
@@ -8,10 +9,19 @@ export async function GET(request: NextRequest, { params }: { params: { id: stri
         const session = await getServerSession(authOptions);
         const userId = process.env.NEXT_PUBLIC_ENABLE_OAUTH === 'true' ? (session?.user?.id || 'anonymous') : 'anonymous';
 
-        const connectionId = parseInt(params.id);
+        const connectionId = parseInt(params.id, 10);
+        if (isNaN(connectionId)) {
+            return NextResponse.json({ error: 'Invalid connection ID' }, { status: 400 });
+        }
 
-        const result = await executeQuery("SHOW TABLES;",  connectionId, userId);
-        const tables = result.map((row: any) => Object.values(row)[0]);
+        const connection = await getUserConnectionById(connectionId, userId);
+        if (!connection) {
+            return NextResponse.json({ error: 'Database connection not found' }, { status: 404 });
+        }
+
+        const query = buildListTablesQuery(connection.dbDriver);
+        const result = await executeQuery(query, connectionId, userId);
+        const tables = mapListTablesResult(connection.dbDriver, result);
 
         return NextResponse.json(tables, { status: 200 });
     } catch (error) {
