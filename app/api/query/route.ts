@@ -6,6 +6,7 @@ import {
   updateConversationTitle,
   getSettings,
   getUserConnectionById,
+  isConversationOwner,
   updateMessageById
 } from "@/app/lib/db";
 import {Message} from "ollama";
@@ -22,7 +23,12 @@ import { v4 as uuidv4 } from 'uuid';
 const stopFlags = new Map<number, boolean>();
 
 export async function PUT(request: NextRequest) {
+  const session = await getServerSession(authOptions);
+  const userId = process.env.NEXT_PUBLIC_ENABLE_OAUTH === 'true' ? (session?.user?.id || 'anonymous') : 'anonymous';
   const { conversationId } = await request.json();
+  if (!conversationId || !(await isConversationOwner(conversationId, userId))) {
+    return NextResponse.json({ error: "Conversation not found" }, { status: 404 });
+  }
   stopFlags.set(conversationId, true);
   return new Response("OK");
 }
@@ -39,6 +45,19 @@ export async function POST(request: NextRequest) {
         { error: "Connection ID is required" },
         { status: 400 }
       );
+    }
+
+    const currentConnection = await getUserConnectionById(connectionId, userId);
+
+    if (!currentConnection) {
+      return NextResponse.json(
+        { error: "Invalid connection ID" },
+        { status: 400 }
+      );
+    }
+
+    if (conversationId && !(await isConversationOwner(conversationId, userId))) {
+      return NextResponse.json({ error: "Conversation not found" }, { status: 404 });
     }
 
     let currentConversationId = conversationId;
@@ -58,16 +77,8 @@ export async function POST(request: NextRequest) {
       currentConversationId
     );
 
-    // Get settings and database connections
+    // Get settings
     const settings = await getSettings(userId);
-    const currentConnection = await getUserConnectionById(connectionId, userId);
-
-    if (!currentConnection) {
-      return NextResponse.json(
-        { error: "Invalid connection ID" },
-        { status: 400 }
-      );
-    }
 
     // Combine system prompt with SQL examples and current connection info
     let fullSystemPrompt = settings.systemPrompt;
@@ -84,7 +95,6 @@ export async function POST(request: NextRequest) {
     // Check providerConfig to determine which provider to use
     switch (providerConfig.selectedProvider) {
       case "Azure OpenAI":
-        console.log("Azure OpenAI config", providerConfig.config.azure);
         // Prepare messages for Azure OpenAI
         const messages: OpenAI.Chat.ChatCompletionMessageParam[] = [
           { role: "system", content: fullSystemPrompt },
@@ -121,7 +131,6 @@ export async function POST(request: NextRequest) {
         break;
 
       case "Ollama":
-        console.log("Ollama config", providerConfig.config.ollama);
         let ollamaMessages: Message[] = [
           { role: "system", content: fullSystemPrompt },
           ...conversationHistory.map(
@@ -157,7 +166,6 @@ export async function POST(request: NextRequest) {
         break;
 
       case "Claude":
-        console.log("Claude config", providerConfig.config.claude);
         // Prepare messages for Claude
         const claudeMessages = [
           ...conversationHistory.map(
@@ -192,7 +200,6 @@ export async function POST(request: NextRequest) {
         });
         break;
       case "OpenAI":
-        console.log("OpenAI config", providerConfig.config.openai);
         // Prepare messages for OpenAI
         const systemMessageParam: OpenAI.Chat.Completions.ChatCompletionSystemMessageParam = {
           role: "system",

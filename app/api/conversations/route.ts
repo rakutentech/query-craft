@@ -13,9 +13,9 @@ export async function POST(request: NextRequest) {
 
     let conversations;
     if (connectionId) {
-      conversations = await getConversationByConnectionId(parseInt(connectionId, 10));
+      conversations = await getConversationByConnectionId(parseInt(connectionId, 10), userId);
     } else {
-      conversations = await getConversations();
+      conversations = await getConversations(userId);
     }
 
     return NextResponse.json({ conversations });

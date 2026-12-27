@@ -12,6 +12,7 @@ import path from 'path';
 import crypto from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
 import { createRateLimitedQueryStream } from './query-stream';
+import { quoteMySQLIdentifier } from './db-metadata';
 
 // Cache for database connection pools
 interface ConnectionPoolCache {
@@ -111,6 +112,19 @@ export interface QueryHistory {
 const execFilePromise = util.promisify(execFile);
 let sqliteDb: SQLiteDatabase | null = null;
 let mysqlPool: mysql.Pool | null = null;
+
+const connectionKeySecret = crypto.randomBytes(32);
+
+// Pools are shared between users, so the key must cover the password. Otherwise a
+// user with a wrong password could reuse a pool that someone else authenticated.
+// The keyed hash keeps the password itself out of the key, which is logged.
+function getConnectionKey({ dbHost, dbPort, dbUsername, dbPassword, dbName }: DatabaseConnection): string {
+  const hash = crypto
+    .createHmac('sha256', connectionKeySecret)
+    .update(JSON.stringify([dbHost, dbPort, dbUsername, dbPassword, dbName]))
+    .digest('hex');
+  return `${dbHost}:${dbPort}:${dbUsername}:${dbName}#${hash}`;
+}
 
 // Add logging utility
 const logDbOperation = (operation: string, details: any) => {
@@ -274,36 +288,37 @@ export async function getConversationMessages(
   }
 }
 
-export async function getConversationByConnectionId(
-  connectionId: number
-): Promise<Message[]> {
+export async function isConversationOwner(conversationId: number, userId: string): Promise<boolean> {
   const db = await getDb();
+  const sql = 'SELECT id FROM conversations WHERE id = ? AND user_id = ?';
   if (databaseConfig.type === 'mysql') {
-    const [rows] = await (db as mysql.Pool).execute(
-      "SELECT * FROM conversations WHERE connectionId=?",
-      [connectionId]
-    );
-    return rows as Message[];
-  } else {
-    return (db as SQLiteDatabase).all<Message[]>(
-      "SELECT * FROM conversations WHERE connectionId=?",
-      [connectionId]
-    );
+    const [rows] = await (db as mysql.Pool).execute(sql, [conversationId, userId]);
+    return (rows as any[]).length > 0;
   }
+  return !!(await (db as SQLiteDatabase).get(sql, [conversationId, userId]));
 }
 
-export async function getConversations(): Promise<Conversation[]> {
+export async function getConversationByConnectionId(
+  connectionId: number,
+  userId: string
+): Promise<Message[]> {
   const db = await getDb();
+  const sql = 'SELECT * FROM conversations WHERE connectionId = ? AND user_id = ?';
   if (databaseConfig.type === 'mysql') {
-    const [rows] = await (db as mysql.Pool).execute(
-      "SELECT * FROM conversations ORDER BY timestamp DESC"
-    );
-    return rows as Conversation[];
-  } else {
-    return (db as SQLiteDatabase).all<Conversation[]>(
-      "SELECT * FROM conversations ORDER BY timestamp DESC"
-    );
+    const [rows] = await (db as mysql.Pool).execute(sql, [connectionId, userId]);
+    return rows as Message[];
   }
+  return (db as SQLiteDatabase).all<Message[]>(sql, [connectionId, userId]);
+}
+
+export async function getConversations(userId: string): Promise<Conversation[]> {
+  const db = await getDb();
+  const sql = 'SELECT * FROM conversations WHERE user_id = ? ORDER BY timestamp DESC';
+  if (databaseConfig.type === 'mysql') {
+    const [rows] = await (db as mysql.Pool).execute(sql, [userId]);
+    return rows as Conversation[];
+  }
+  return (db as SQLiteDatabase).all<Conversation[]>(sql, [userId]);
 }
 
 export async function updateConversationTitle(
@@ -470,52 +485,6 @@ export async function getUserConnectionById(id: number, userId: string): Promise
   }
 }
 
-export async function getConnectionById(id: number): Promise<DatabaseConnection | null> {
-  const db = await getDb();
-  if (databaseConfig.type === 'mysql') {
-    const [rows] = await (db as mysql.Pool).execute(
-      'SELECT * FROM database_connections WHERE id = ?',
-      [id]
-    );
-    const connection = (rows as any[])[0];
-    if (!connection) return null;
-    return {
-      id: connection.id,
-      user_id: connection.user_id,
-      projectName: connection.projectName ?? '',
-      dbDriver: connection.dbDriver ?? '',
-      dbHost: connection.dbHost ?? '',
-      dbPort: connection.dbPort ?? '',
-      dbUsername: connection.dbUsername ?? '',
-      dbPassword: connection.dbPassword ?? '',
-      dbName: connection.dbName ?? '',
-      schema: connection.schema ?? '',
-      created_at: connection.created_at,
-      updated_at: connection.updated_at
-    };
-  } else {
-    const connection = await (db as SQLiteDatabase).get<DatabaseConnection>(
-      'SELECT * FROM database_connections WHERE id = ?',
-      [id]
-    );
-    if (!connection) return null;
-    return {
-      id: connection.id,
-      user_id: connection.user_id,
-      projectName: connection.projectName ?? '',
-      dbDriver: connection.dbDriver ?? '',
-      dbHost: connection.dbHost ?? '',
-      dbPort: connection.dbPort ?? '',
-      dbUsername: connection.dbUsername ?? '',
-      dbPassword: connection.dbPassword ?? '',
-      dbName: connection.dbName ?? '',
-      schema: connection.schema ?? '',
-      created_at: connection.created_at,
-      updated_at: connection.updated_at
-    };
-  }
-}
-
 export async function deleteDatabaseConnection(id: number, userId: string): Promise<void> {
   const db = await getDb();
   if (databaseConfig.type === 'mysql') {
@@ -561,7 +530,7 @@ export async function deleteAllDatabaseConnections(userId: string): Promise<void
 }
 
 export async function testDatabaseConnection(connection: DatabaseConnection): Promise<boolean> {
-  const connectionKey = `${connection.dbHost}:${connection.dbPort}:${connection.dbUsername}:${connection.dbName}`;
+  const connectionKey = getConnectionKey(connection);
   
   try {
     switch (connection.dbDriver) {
@@ -709,14 +678,7 @@ export async function testDatabaseConnection(connection: DatabaseConnection): Pr
 
 // Improve executeQuery function with better error handling and logging
 export async function executeQuery(sql: string, connectionId: number, userId: string = 'anonymous'): Promise<any[]> {
-  let connection = null;
-  if (userId === 'anonymous') {
-    // For shared token access, we don't check userId
-    logDbOperation('Fetching connection by ID for anonymous user', { connectionId });
-    connection = await getConnectionById(connectionId);
-  } else {
-    connection = await getUserConnectionById(connectionId, userId);
-  }
+  const connection = await getUserConnectionById(connectionId, userId);
   if (!connection) {
     const error = new Error(`Database connection not found for id: ${connectionId}`);
     logDbError('Execute query failed', error);
@@ -725,7 +687,7 @@ export async function executeQuery(sql: string, connectionId: number, userId: st
 
   let result: any[];
   let pool: any;
-  const connectionKey = `${connection.dbHost}:${connection.dbPort}:${connection.dbUsername}:${connection.dbName}`;
+  const connectionKey = getConnectionKey(connection);
   
   try {
     logDbOperation('Executing query', {
@@ -855,7 +817,7 @@ export async function executeQueryStream(sql: string, connectionId: number, user
   let pool: any;
 
   // Create a unique key for this connection
-  const connectionKey = `${connection.dbHost}:${connection.dbPort}:${connection.dbUsername}:${connection.dbName}`;
+  const connectionKey = getConnectionKey(connection);
 
   const streamHeaders = {
     'Content-Type': 'application/x-ndjson',
@@ -996,7 +958,7 @@ export async function executeQueryStream(sql: string, connectionId: number, user
 // Add this new function to retrieve the database schema
 export async function getDatabaseSchema(connection: DatabaseConnection): Promise<string> {
   let schema = '';
-  const connectionKey = `${connection.dbHost}:${connection.dbPort}:${connection.dbUsername}:${connection.dbName}`;
+  const connectionKey = getConnectionKey(connection);
 
   try {
     switch (connection.dbDriver) {
@@ -1115,7 +1077,7 @@ async function getMySQLSchema(connection: MySQLCallbackConnection, dbName: strin
     });
 
     const [createTableResult] = await new Promise<any[]>((resolve, reject) => {
-      connection.query(`SHOW CREATE TABLE ${table.TABLE_NAME}`, (err: any, results: any) => {
+      connection.query(`SHOW CREATE TABLE ${quoteMySQLIdentifier(table.TABLE_NAME)}`, (err: any, results: any) => {
         if (err) reject(err);
         else resolve([results]);
       });
@@ -1154,7 +1116,7 @@ async function getMariaDBSchema(connection: MariaDBConnection, dbName: string): 
   let schema = 'Database Type: MariaDB\n\n';
 
   for (const table of tables as any[]) {
-    const createTableResult = await connection.query(`SHOW CREATE TABLE ${table.TABLE_NAME}`);
+    const createTableResult = await connection.query(`SHOW CREATE TABLE ${quoteMySQLIdentifier(table.TABLE_NAME)}`);
     const tableResult = createTableResult as any
     const createTableStatement = tableResult[0]['Create Table'];
 
@@ -1221,7 +1183,7 @@ export async function storeUser(user: User): Promise<void> {
   }
 }
 
-export async function generateShareToken(messageId: string): Promise<string> {
+export async function generateShareToken(messageId: string, userId: string): Promise<string> {
   const db = await getDb();
 
   try {
@@ -1230,8 +1192,8 @@ export async function generateShareToken(messageId: string): Promise<string> {
     
     if (databaseConfig.type === 'mysql') {
       const [rows] = await (db as mysql.Pool).execute(
-        'SELECT id, share_token FROM messages WHERE id = ?',
-        [messageId]
+        'SELECT m.id, m.share_token FROM messages m JOIN conversations c ON m.conversationId = c.id WHERE m.id = ? AND c.user_id = ?',
+        [messageId, userId]
       );
       const arr = rows as any[];
       if (arr && arr.length > 0) {
@@ -1239,8 +1201,8 @@ export async function generateShareToken(messageId: string): Promise<string> {
       }
     } else {
       messageData = await (db as any).get(
-        'SELECT id, share_token FROM messages WHERE id = ?',
-        [messageId]
+        'SELECT m.id, m.share_token FROM messages m JOIN conversations c ON m.conversationId = c.id WHERE m.id = ? AND c.user_id = ?',
+        [messageId, userId]
       );
     }
 
@@ -1352,7 +1314,7 @@ export async function updateSharedMessage(token: string, content: string): Promi
       );
       // MySQL: result.affectedRows 
       if (!result || (result as any).affectedRows === 0) {
-        console.error(`updateSharedMessage: No message updated for token ${token}`);
+        console.error('updateSharedMessage: No message updated');
         throw new Error('Failed to update shared message');
       }
 
@@ -1497,13 +1459,13 @@ export async function getUserMessageRecommendations(userId: string, limit: strin
   }
 }
 
-export async function getMessageById(id: string): Promise<Message | null> {
+export async function getMessageById(id: string, userId: string): Promise<Message | null> {
   const db = await getDb();
   try {
     if (databaseConfig.type === 'mysql') {
       const [rows] = await (db as any).execute(
-        `SELECT * FROM messages WHERE id = ?`,
-        [id]
+        `SELECT m.* FROM messages m JOIN conversations c ON m.conversationId = c.id WHERE m.id = ? AND c.user_id = ?`,
+        [id, userId]
       );
       const arr = rows as any[];
       if (!arr || arr.length === 0) {
@@ -1512,8 +1474,8 @@ export async function getMessageById(id: string): Promise<Message | null> {
       return arr[0] as Message;
     } else {
       const message = await (db as any).get(
-        `SELECT * FROM messages WHERE id = ?`,
-        [id]
+        `SELECT m.* FROM messages m JOIN conversations c ON m.conversationId = c.id WHERE m.id = ? AND c.user_id = ?`,
+        [id, userId]
       );
       if (!message) {
         return null;

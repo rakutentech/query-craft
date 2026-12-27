@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { updateConversationTitle } from '@/app/lib/db';
+import { isConversationOwner, updateConversationTitle } from '@/app/lib/db';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/app/lib/auth';
 
@@ -11,7 +11,7 @@ export async function PUT(
     const session = await getServerSession(authOptions);
     const userId = process.env.NEXT_PUBLIC_ENABLE_OAUTH === 'true' ? (session?.user?.id || 'anonymous') : 'anonymous';
 
-    const conversationId = parseInt((await params).id);
+    const conversationId = parseInt((await params).id, 10);
     const { title } = await request.json();
 
     if (!title || typeof title !== 'string') {
@@ -19,6 +19,10 @@ export async function PUT(
         { error: 'Title is required and must be a string' },
         { status: 400 }
       );
+    }
+
+    if (isNaN(conversationId) || !(await isConversationOwner(conversationId, userId))) {
+      return NextResponse.json({ error: 'Conversation not found' }, { status: 404 });
     }
 
     await updateConversationTitle(conversationId, title);
