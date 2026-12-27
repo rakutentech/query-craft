@@ -9,7 +9,7 @@ export async function POST(request: NextRequest) {
     const userId = process.env.NEXT_PUBLIC_ENABLE_OAUTH === 'true' ? (session?.user?.id || 'anonymous') : 'anonymous';
 
     const { sql, connectionId } = await request.json();
-    console.log('Executing SQL:', sql, 'on connection:', connectionId);
+    console.log('Executing SQL on connection:', connectionId);
 
     if (!connectionId) {
       return NextResponse.json(

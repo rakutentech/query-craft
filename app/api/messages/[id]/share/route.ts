@@ -28,7 +28,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
           await new Promise(resolve => setTimeout(resolve, 200 * attempts));
         }
         
-        shareToken = await generateShareToken(messageId);
+        shareToken = await generateShareToken(messageId, userId);
         break;
       } catch (error) {
         attempts++;

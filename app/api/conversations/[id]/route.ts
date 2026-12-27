@@ -1,6 +1,6 @@
 // app/api/conversations/[id]/route.ts
 import { NextRequest, NextResponse } from 'next/server';
-import { getConversationByConnectionId, getConversationMessages } from '@/app/lib/db';
+import { getConversationMessages, isConversationOwner } from '@/app/lib/db';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/app/lib/auth';
 
@@ -9,7 +9,10 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     const session = await getServerSession(authOptions);
     const userId = process.env.NEXT_PUBLIC_ENABLE_OAUTH === 'true' ? (session?.user?.id || 'anonymous') : 'anonymous';
 
-    const conversationId = parseInt((await params).id);
+    const conversationId = parseInt((await params).id, 10);
+    if (isNaN(conversationId) || !(await isConversationOwner(conversationId, userId))) {
+      return NextResponse.json({ error: 'Conversation not found' }, { status: 404 });
+    }
 
     const messages = await getConversationMessages(conversationId);
     const processedMessages = messages.map(msg => {

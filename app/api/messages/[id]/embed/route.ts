@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSharedMessage } from '@/app/lib/db';
+import { renderMessageContentToHtml } from '@/app/lib/embed-html';
 
 /**
  * Validates and returns a properly formatted base URL with fallback chain
@@ -40,23 +41,6 @@ function buildSharedPageUrl(baseUrl: string, token: string): string {
   return `${baseUrl}/messages/shared/${encodeURIComponent(token)}`;
 }
 
-// Utility to convert markdown-like SQL blocks to HTML
-function renderMessageContentToHtml(content: string): string {
-  // Replace ```sql ... ``` blocks with <pre><code class="sql">...</code></pre>
-  let html = content
-    .replace(/```sql[\s\S]*?```/g, (match) => {
-      const sql = match.replace(/```sql/, '').replace(/```/, '').trim();
-      return `<pre class="embed-sql"><code>${sql.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</code></pre>`;
-    });
-  // Bold (**text**)
-  html = html.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
-  // Inline code (`code`)
-  html = html.replace(/`([^`]+)`/g, '<code>$1</code>');
-  // Newlines to <br>
-  html = html.replace(/\n/g, '<br>');
-  return html;
-}
-
 // GET /api/messages/[id]/embed?token=SHARE_TOKEN
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -77,7 +61,6 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       return new NextResponse('Invalid token format', { status: 400 });
     }
 
-    console.log('sharedPageUrl', sharedPageUrl);
     const result = await getSharedMessage(token);
     const message = result?.message;
     
@@ -197,7 +180,13 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
         </div>
       </body>
       </html>`,
-      { status: 200, headers: { 'Content-Type': 'text/html' } }
+      {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
+        },
+      }
     );
   } catch (error) {
     // Use proper logging instead of console.log

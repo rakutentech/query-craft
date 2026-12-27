@@ -52,7 +52,6 @@ export async function generateAzureChatResponse(
       },
     });
   } catch (error) {
-    console.dir(error);
     console.error("Error calling Azure OpenAI:", error);
     throw new Error(`${AI_PROVIDER_ERROR}: ${error instanceof Error ? error.message : String(error)}`);
   }

@@ -16,7 +16,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       return NextResponse.json({ error: 'Invalid message ID format' }, { status: 400 });
     }
     
-    const message = await getMessageById(messageId);
+    const message = await getMessageById(messageId, userId);
     if (!message) {
       return NextResponse.json({ error: 'Message not found' }, { status: 404 });
     }
@@ -42,6 +42,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       return NextResponse.json({ error: 'Invalid message ID format' }, { status: 400 });
     }
     
+    if (!(await getMessageById(messageId, userId))) {
+      return NextResponse.json({ error: 'Message not found' }, { status: 404 });
+    }
+
     const { content} = await request.json();
     try {
       if (content) {

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/app/lib/auth';
-import { databaseConfig, getSharedMessage, updateSharedMessage } from '@/app/lib/db';
+import { getSharedMessage, updateSharedMessage } from '@/app/lib/db';
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ token: string }> }) {
   try {
@@ -27,6 +27,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   try {
     const session = await getServerSession(authOptions);
     const userId = process.env.NEXT_PUBLIC_ENABLE_OAUTH === 'true' ? (session?.user?.id || 'anonymous') : 'anonymous';
+    // Same rule as canEdit above: the link alone only gives read access
+    if (userId === 'anonymous') {
+      return NextResponse.json({ error: 'Sign in to edit this message' }, { status: 403 });
+    }
     const { token } = await params;
     const { content} = await request.json();
     try {
