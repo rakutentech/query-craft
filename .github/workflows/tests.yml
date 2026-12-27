@@ -24,6 +24,7 @@ jobs:
           node-version: 20
 
       - run: npm install
+      - run: npm test
       - run: |
           echo "AZURE_OPENAI_ENDPOINT=test" >> .env
           echo "AZURE_OPENAI_API_KEY=test" >> .env
