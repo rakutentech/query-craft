@@ -19,8 +19,13 @@ export interface TableStats {
 
 /**
  * Escapes a SQL string literal value for single-quoted SQL contexts.
+ * PostgreSQL uses standard_conforming_strings = on by default, so backslashes
+ * must not be doubled for PostgreSQL.
  */
-export function escapeSqlStringLiteral(value: string): string {
+export function escapeSqlStringLiteral(value: string, dbDriver?: string): string {
+  if (dbDriver === 'postgresql') {
+    return value.replace(/'/g, "''");
+  }
   return value.replace(/\\/g, '\\\\').replace(/'/g, "''");
 }
 
@@ -59,7 +64,7 @@ export function quotePostgresIdentifier(tableName: string): string {
 }
 
 /**
- * Returns the SQL query to list base tables for the given database driver.
+ * Returns the SQL query to list base tables and views for the given database driver.
  */
 export function buildListTablesQuery(dbDriver: string): string {
   if (dbDriver === 'postgresql') {
@@ -67,7 +72,7 @@ export function buildListTablesQuery(dbDriver: string): string {
       SELECT table_schema, table_name
       FROM information_schema.tables
       WHERE table_schema NOT IN ('pg_catalog', 'information_schema')
-        AND table_type = 'BASE TABLE'
+        AND table_type IN ('BASE TABLE', 'VIEW')
       ORDER BY table_schema, table_name;
     `;
   }
@@ -79,23 +84,28 @@ export function buildListTablesQuery(dbDriver: string): string {
  */
 export function mapListTablesResult(dbDriver: string, rows: any[]): string[] {
   if (dbDriver === 'postgresql') {
-    return rows.map((row: any) =>
-      row.table_schema && row.table_schema !== 'public'
-        ? `${row.table_schema}.${row.table_name}`
-        : String(row.table_name)
-    );
+    return rows.map((row: any) => {
+      const name = String(row.table_name);
+      // Prefix with schema if non-public OR if the table name itself contains a dot
+      // so splitSchemaAndTable/quotePostgresIdentifier resolve "public"."a.b" unambiguously.
+      if ((row.table_schema && row.table_schema !== 'public') || name.includes('.')) {
+        return `${row.table_schema || 'public'}.${name}`;
+      }
+      return name;
+    });
   }
   return rows.map((row: any) => String(Object.values(row)[0]));
 }
 
 /**
  * Returns the SQL query to inspect columns and key metadata for a table.
+ * Uses `pg_index`/`pg_attribute` on PostgreSQL so read-only users can see PRI/UNI keys.
  */
 export function buildTableFieldsQuery(dbDriver: string, tableName: string): string {
   if (dbDriver === 'postgresql') {
     const { schema, table } = splitSchemaAndTable(tableName);
-    const escapedSchema = escapeSqlStringLiteral(schema);
-    const escapedTable = escapeSqlStringLiteral(table);
+    const escapedSchema = escapeSqlStringLiteral(schema, 'postgresql');
+    const escapedTable = escapeSqlStringLiteral(table, 'postgresql');
     return `
       SELECT
         c.column_name AS "Field",
@@ -103,20 +113,25 @@ export function buildTableFieldsQuery(dbDriver: string, tableName: string): stri
         c.is_nullable AS "Null",
         COALESCE(
           (
-            SELECT CASE tc.constraint_type
-              WHEN 'PRIMARY KEY' THEN 'PRI'
-              WHEN 'UNIQUE' THEN 'UNI'
+            SELECT CASE
+              WHEN i.indisprimary THEN 'PRI'
+              WHEN i.indisunique THEN 'UNI'
               ELSE ''
             END
-            FROM information_schema.table_constraints tc
-            JOIN information_schema.key_column_usage kcu
-              ON tc.constraint_name = kcu.constraint_name
-              AND tc.table_schema = kcu.table_schema
-            WHERE tc.table_schema = c.table_schema
-              AND tc.table_name = c.table_name
-              AND kcu.column_name = c.column_name
-              AND tc.constraint_type IN ('PRIMARY KEY', 'UNIQUE')
-            ORDER BY CASE tc.constraint_type WHEN 'PRIMARY KEY' THEN 1 ELSE 2 END
+            FROM pg_class tbl
+            JOIN pg_namespace ns ON ns.oid = tbl.relnamespace
+            JOIN pg_attribute a
+              ON a.attrelid = tbl.oid
+              AND a.attname = c.column_name
+              AND a.attnum > 0
+              AND NOT a.attisdropped
+            JOIN pg_index i
+              ON i.indrelid = tbl.oid
+              AND a.attnum = ANY(i.indkey)
+            WHERE ns.nspname = c.table_schema
+              AND tbl.relname = c.table_name
+              AND (i.indisprimary OR i.indisunique)
+            ORDER BY i.indisprimary DESC, i.indisunique DESC
             LIMIT 1
           ),
           ''
@@ -167,16 +182,19 @@ export function buildTableCountQuery(dbDriver: string, tableName: string): strin
 export function buildTableInfoQuery(dbDriver: string, tableName: string): string {
   if (dbDriver === 'postgresql') {
     const { schema, table } = splitSchemaAndTable(tableName);
-    const escapedSchema = escapeSqlStringLiteral(schema);
-    const escapedTable = escapeSqlStringLiteral(table);
-    const regclassLiteral = escapeSqlStringLiteral(quotePostgresIdentifier(`${schema}.${table}`));
+    const escapedSchema = escapeSqlStringLiteral(schema, 'postgresql');
+    const escapedTable = escapeSqlStringLiteral(table, 'postgresql');
+    const regclassLiteral = escapeSqlStringLiteral(
+      quotePostgresIdentifier(`${schema}.${table}`),
+      'postgresql'
+    );
     return `
       SELECT
         COALESCE(s.n_live_tup, c.reltuples::bigint) AS "TABLE_ROWS",
         pg_relation_size(c.oid) AS "DATA_LENGTH",
         pg_indexes_size(c.oid) AS "INDEX_LENGTH",
         NULL AS "CREATE_TIME",
-        GREATEST(s.last_vacuum, s.last_autovacuum, s.last_analyze, s.last_autoanalyze) AS "UPDATE_TIME",
+        NULL AS "UPDATE_TIME",
         obj_description(c.oid, 'pg_class') AS "TABLE_COMMENT"
       FROM pg_class c
       JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -187,7 +205,7 @@ export function buildTableInfoQuery(dbDriver: string, tableName: string): string
     `;
   }
 
-  const escapedTable = escapeSqlStringLiteral(tableName);
+  const escapedTable = escapeSqlStringLiteral(tableName, dbDriver);
   return `
     SELECT
       TABLE_ROWS,

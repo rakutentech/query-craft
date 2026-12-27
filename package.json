@@ -7,6 +7,7 @@
     "build": "npm run init-db && next build",
     "start": "next start",
     "lint": "next lint",
+    "test": "node scripts/run-tests.js",
     "init-db": "node scripts/init-db.js",
     "prestart": "npm run init-db"
   },

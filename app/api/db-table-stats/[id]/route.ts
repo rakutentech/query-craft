@@ -67,7 +67,7 @@ export async function GET(request: NextRequest, { params }: { params: { id: stri
         // For MySQL/MariaDB, if UPDATE_TIME is not available, fall back to SHOW TABLE STATUS
         if (connection.dbDriver !== 'postgresql' && !stats.updateTime) {
             try {
-                const escapedTable = escapeSqlStringLiteral(tableName);
+                const escapedTable = escapeSqlStringLiteral(tableName, connection.dbDriver);
                 const statusResult = await executeQuery(`SHOW TABLE STATUS LIKE '${escapedTable}';`, connectionId, userId);
                 if (statusResult.length > 0) {
                     const status = statusResult[0];
