@@ -940,7 +940,6 @@ export async function executeQueryStream(sql: string, connectionId: number, user
             return {
               queryStream,
               release: () => conn.release(),
-              discard: () => conn.destroy(),
             };
           } catch (queryErr) {
             conn.release();
