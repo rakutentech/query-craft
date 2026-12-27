@@ -11,6 +11,7 @@ import { execFile } from 'child_process';
 import path from 'path';
 import crypto from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
+import { createRateLimitedQueryStream } from './query-stream';
 
 // Cache for database connection pools
 interface ConnectionPoolCache {
@@ -851,19 +852,15 @@ export async function executeQueryStream(sql: string, connectionId: number, user
     throw new Error(`Database connection not found for id: ${connectionId}`);
   }
 
-  const encoder = new TextEncoder();
-  const RATE_LIMIT = 100; // Rows per second
-  const interval = 1000; // Milliseconds
-  const tokensPerInterval = RATE_LIMIT;
-  let tokens = tokensPerInterval;
-  let lastFill = Date.now();
-
-  const pendingRows: any[] = [];
-  let closed = false;
   let pool: any;
 
   // Create a unique key for this connection
   const connectionKey = `${connection.dbHost}:${connection.dbPort}:${connection.dbUsername}:${connection.dbName}`;
+
+  const streamHeaders = {
+    'Content-Type': 'application/x-ndjson',
+    'Transfer-Encoding': 'chunked',
+  };
 
   switch (connection.dbDriver) {
     case "mysql":
@@ -888,71 +885,30 @@ export async function executeQueryStream(sql: string, connectionId: number, user
       
       pool = mysqlStreamingPools[connectionKey].pool;
 
-      const mysqlStream = new ReadableStream({
-        async start(controller) {
-          pool.getConnection((err: any, connection: any) => {
-            if (err) {
-              controller.error(err);
-              return;
-            }
-
-            // Stream the results of the query
-            const queryStream = connection.query(sql).stream({objectMode: true});
-
-            queryStream.on('data', (row: any) => {
-              if (closed) return; // If the stream is closed, do not process further
-              const now = Date.now();
-              const elapsed = now - lastFill;
-
-              if (tokens > 0) {
-                tokens--;
-                controller.enqueue(encoder.encode(JSON.stringify(row, jsonBigIntReplacer) + "\n"));
-              } else {
-                // Pause stream and schedule resume
-                queryStream.pause();
-                pendingRows.push(row);
-                const delay = interval - elapsed > 0 ? interval - elapsed : 0;
-                setTimeout(() => {
-                  tokens = tokensPerInterval;
-                  lastFill = Date.now();
-                  while (tokens > 0 && pendingRows.length > 0) {
-                    tokens--;
-                    const nextRow = pendingRows.shift();
-                    controller.enqueue(encoder.encode(JSON.stringify(nextRow, jsonBigIntReplacer) + "\n"));
-                  }
-                  queryStream.resume();
-                }, delay);
+      const mysqlStream = createRateLimitedQueryStream({
+        acquireStream: () =>
+          new Promise((resolve, reject) => {
+            pool.getConnection((err: any, conn: any) => {
+              if (err) {
+                reject(err);
+                return;
+              }
+              try {
+                const queryStream = conn.query(sql).stream({ objectMode: true });
+                resolve({
+                  queryStream,
+                  release: () => conn.release(),
+                  discard: () => conn.destroy(),
+                });
+              } catch (queryErr) {
+                conn.release();
+                reject(queryErr);
               }
             });
-
-            // Handle end event
-            queryStream.on('end', () => {
-              closed = true;
-              // Flush any remaining pending rows
-              while (pendingRows.length > 0) {
-                controller.enqueue(encoder.encode(JSON.stringify(pendingRows.shift(), jsonBigIntReplacer) + "\n"));
-              }
-              controller.close();
-              connection.release(); // Release connection back to pool, but don't end the pool
-            });
-
-            // Handle error events
-            queryStream.on('error', (err: any) => {
-              console.error("Error executing query:", err.message);
-              controller.enqueue(encoder.encode(JSON.stringify({error: err.message}) + "\n"));
-              controller.close();
-              connection.release(); // Release connection back to pool
-            });
-          });
-        }
+          }),
       });
 
-      return new Response(mysqlStream, {
-        headers: {
-          'Content-Type': 'application/x-ndjson',
-          'Transfer-Encoding': 'chunked',
-        }
-      });
+      return new Response(mysqlStream, { headers: streamHeaders });
     case "postgresql":
       // Get or create PostgreSQL pool
       if (!pgPools[connectionKey]) {
@@ -975,70 +931,24 @@ export async function executeQueryStream(sql: string, connectionId: number, user
       
       pool = pgPools[connectionKey].pool;
 
-      const postgresqlStream = new ReadableStream({
-        async start(controller) {
+      const postgresqlStream = createRateLimitedQueryStream({
+        acquireStream: async () => {
           const conn = await pool.connect();
           try {
             const query = new QueryStream(sql);
             const queryStream = conn.query(query);
-
-            queryStream.on('data', (row: any) => {
-              if (closed) return; // If the stream is closed, do not process further
-              const now = Date.now();
-              const elapsed = now - lastFill;
-
-              if (tokens > 0) {
-                tokens--;
-                controller.enqueue(encoder.encode(JSON.stringify(row, jsonBigIntReplacer) + "\n"));
-              } else {
-                // Pause stream and schedule resume
-                queryStream.pause();
-                pendingRows.push(row);
-                const delay = interval - elapsed > 0 ? interval - elapsed : 0;
-                setTimeout(() => {
-                  tokens = tokensPerInterval;
-                  lastFill = Date.now();
-                  while (tokens > 0 && pendingRows.length > 0) {
-                    tokens--;
-                    const nextRow = pendingRows.shift();
-                    controller.enqueue(encoder.encode(JSON.stringify(nextRow, jsonBigIntReplacer) + "\n"));
-                  }
-                  queryStream.resume();
-                }, delay);
-              }
-            });
-
-            // Handle end event
-            queryStream.on('end', () => {
-              closed = true;
-              // Flush any remaining pending rows
-              while (pendingRows.length > 0) {
-                controller.enqueue(encoder.encode(JSON.stringify(pendingRows.shift(), jsonBigIntReplacer) + "\n"));
-              }
-              controller.close();
-              conn.release(); // Release connection back to pool, but don't end the pool
-            });
-
-            // Handle error events
-            queryStream.on('error', (err: any) => {
-              controller.enqueue(encoder.encode(JSON.stringify({error: err.message}) + "\n"));
-              controller.close();
-              conn.release(); // Release connection back to pool
-            });
-          } catch (err: any) {
-            controller.enqueue(encoder.encode(JSON.stringify({ error: err.message }) + '\n'));
-            controller.close();
-            conn.release(); // Release connection back to pool
+            return {
+              queryStream,
+              release: () => conn.release(),
+            };
+          } catch (queryErr) {
+            conn.release();
+            throw queryErr;
           }
-        }
+        },
       });
 
-      return new Response(postgresqlStream, {
-        headers: {
-          'Content-Type': 'application/x-ndjson',
-          'Transfer-Encoding': 'chunked',
-        }
-      });
+      return new Response(postgresqlStream, { headers: streamHeaders });
     case "mariadb":
       // Get or create MariaDB pool
       if (!mariadbPools[connectionKey]) {
@@ -1061,100 +971,26 @@ export async function executeQueryStream(sql: string, connectionId: number, user
       
       pool = mariadbPools[connectionKey].pool;
 
-      const mariadbStream = new ReadableStream({
-        async start(controller) {
+      const mariadbStream = createRateLimitedQueryStream({
+        acquireStream: async () => {
+          const conn = await pool.getConnection();
           try {
-            const connection = await pool.getConnection();
-            const queryStream = connection.queryStream(sql);
-
-            queryStream.on('data', (row: any) => {
-              if (closed) return; // If the stream is closed, do not process further
-              const now = Date.now();
-              const elapsed = now - lastFill;
-
-              if (tokens > 0) {
-                tokens--;
-                controller.enqueue(encoder.encode(JSON.stringify(row, jsonBigIntReplacer) + "\n"));
-              } else {
-                // Pause stream and schedule resume
-                queryStream.pause();
-                pendingRows.push(row);
-                const delay = interval - elapsed > 0 ? interval - elapsed : 0;
-                setTimeout(() => {
-                  tokens = tokensPerInterval;
-                  lastFill = Date.now();
-                  while (tokens > 0 && pendingRows.length > 0) {
-                    tokens--;
-                    const nextRow = pendingRows.shift();
-                    controller.enqueue(encoder.encode(JSON.stringify(nextRow, jsonBigIntReplacer) + "\n"));
-                  }
-                  queryStream.resume();
-                }, delay);
-              }
-            });
-
-            queryStream.on('end', () => {
-              closed = true;
-              // Flush any remaining pending rows
-              while (pendingRows.length > 0) {
-                controller.enqueue(encoder.encode(JSON.stringify(pendingRows.shift(), jsonBigIntReplacer) + "\n"));
-              }
-              controller.close();
-              connection.release(); // Release connection back to pool, but don't end the pool
-            });
-
-            queryStream.on('error', (err: any) => {
-              controller.enqueue(encoder.encode(JSON.stringify({ error: err.message }) + "\n"));
-              controller.close();
-            });
-          } catch (error) {
-            controller.enqueue(encoder.encode(JSON.stringify({ error: (error as Error).message }) + "\n"));
-            controller.close();
+            const queryStream = conn.queryStream(sql);
+            return {
+              queryStream,
+              release: () => conn.release(),
+              discard: () => conn.destroy(),
+            };
+          } catch (queryErr) {
+            conn.release();
+            throw queryErr;
           }
-        }
+        },
       });
 
-      return new Response(mariadbStream, {
-        headers: {
-          'Content-Type': 'application/x-ndjson',
-          'Transfer-Encoding': 'chunked',
-        }
-      });
+      return new Response(mariadbStream, { headers: streamHeaders });
   }
     throw new Error(`Unsupported database driver: ${connection.dbDriver}`);
-}
-
-function jsonBigIntReplacer(_key: string, value: any) {
-  // Handle BigInt values
-  if (typeof value === 'bigint') {
-    return value.toString();
-  }
-  
-  // Handle Buffer objects (common in MySQL for JSON columns)
-  if (value && typeof value === 'object' && value.constructor && value.constructor.name === 'Buffer') {
-    try {
-      const str = value.toString('utf8');
-      // Try to parse as JSON if it looks like JSON
-      if ((str.startsWith('{') && str.endsWith('}')) || (str.startsWith('[') && str.endsWith(']'))) {
-        return JSON.parse(str);
-      }
-      return str;
-    } catch {
-      return value.toString('utf8');
-    }
-  }
-  
-  // Handle MySQL JSON type (which might come as string)
-  if (typeof value === 'string' && ((value.startsWith('{') && value.endsWith('}')) || (value.startsWith('[') && value.endsWith(']')))) {
-    try {
-      return JSON.parse(value);
-    } catch {
-      // If parsing fails, return as string
-      return value;
-    }
-  }
-  
-  return value;
 }
 
 // Add this new function to retrieve the database schema
