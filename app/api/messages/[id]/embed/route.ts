@@ -58,7 +58,7 @@ function renderMessageContentToHtml(content: string): string {
 }
 
 // GET /api/messages/[id]/embed?token=SHARE_TOKEN
-export async function GET(request: NextRequest, { params }: { params: { id: string } }) {
+export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { searchParams } = new URL(request.url);
     const token = searchParams.get('token');

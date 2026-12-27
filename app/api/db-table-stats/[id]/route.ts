@@ -10,12 +10,12 @@ import {
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/app/lib/auth';
 
-export async function GET(request: NextRequest, { params }: { params: { id: string } }) {
+export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
     try {
         const session = await getServerSession(authOptions);
         const userId = process.env.NEXT_PUBLIC_ENABLE_OAUTH === 'true' ? (session?.user?.id || 'anonymous') : 'anonymous';
 
-        const connectionId = parseInt(params.id, 10);
+        const connectionId = parseInt((await params).id, 10);
         if (isNaN(connectionId)) {
             return NextResponse.json({ error: 'Invalid connection ID' }, { status: 400 });
         }

@@ -15,10 +15,8 @@ import { authOptions } from '@/app/lib/auth';
 import {Anthropic} from "@anthropic-ai/sdk";
 import {generateClaudeChatResponse} from "@/app/lib/claude";
 import {generateOpenAIChatResponse} from "@/app/lib/openai";
-import {generateLMStudioChatResponse} from "@/app/lib/lm-studio";
 import {generateOllamaChatResponse} from "@/app/lib/ollama";
 import {generateAzureChatResponse} from "@/app/lib/azure-ai";
-import { ChatInput } from "@lmstudio/sdk";
 import { v4 as uuidv4 } from 'uuid';
 
 const stopFlags = new Map<number, boolean>();
@@ -158,42 +156,6 @@ export async function POST(request: NextRequest) {
         });
         break;
 
-      case "LM Studio":
-        console.log("LM Studio config", providerConfig.config.lmStudio);
-        // Prepare messages for LM Studio
-        const lmStudioMessages = [
-          { role: "system", content: fullSystemPrompt },
-          ...conversationHistory.map(
-              (msg) =>
-                  ({
-                    role: msg.sender === "user" ? "user" : "assistant",
-                    content: msg.content
-                  })
-          )
-        ];
-        // Generate response from LM Studio
-        aiStream = await generateLMStudioChatResponse(providerConfig.config.lmStudio, lmStudioMessages as ChatInput);
-        const systemMessageId3 = uuidv4();
-        stream = await createAIStream({
-          aiStream,
-          encoder,
-          currentConversationId,
-          conversationId,
-          query,
-          systemMessageId: systemMessageId3,
-          getConversationMessages,
-          addMessage,
-          updateConversationTitle
-        });
-
-        aiResponse = new Response(stream, {
-          headers: {
-            "Content-Type": "text/event-stream",
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive"
-          }
-        });
-        break;
       case "Claude":
         console.log("Claude config", providerConfig.config.claude);
         // Prepare messages for Claude

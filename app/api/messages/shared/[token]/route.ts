@@ -3,11 +3,11 @@ import { getServerSession } from 'next-auth';
 import { authOptions } from '@/app/lib/auth';
 import { databaseConfig, getSharedMessage, updateSharedMessage } from '@/app/lib/db';
 
-export async function GET(request: NextRequest, { params }: { params: { token: string } }) {
+export async function GET(request: NextRequest, { params }: { params: Promise<{ token: string }> }) {
   try {
     const session = await getServerSession(authOptions);
     const userId = process.env.NEXT_PUBLIC_ENABLE_OAUTH === 'true' ? (session?.user?.id || 'anonymous') : 'anonymous';
-    const { token } = params;
+    const { token } = await params;
     const result = await getSharedMessage(token);
     const message = result?.message;
     if (!message) {
@@ -23,11 +23,11 @@ export async function GET(request: NextRequest, { params }: { params: { token: s
   }
 }
 
-export async function POST(request: NextRequest, { params }: { params: { token: string } }) {
+export async function POST(request: NextRequest, { params }: { params: Promise<{ token: string }> }) {
   try {
     const session = await getServerSession(authOptions);
     const userId = process.env.NEXT_PUBLIC_ENABLE_OAUTH === 'true' ? (session?.user?.id || 'anonymous') : 'anonymous';
-    const { token } = params;
+    const { token } = await params;
     const { content} = await request.json();
     try {
       if (content) {

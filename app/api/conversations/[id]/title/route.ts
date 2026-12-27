@@ -5,13 +5,13 @@ import { authOptions } from '@/app/lib/auth';
 
 export async function PUT(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const session = await getServerSession(authOptions);
     const userId = process.env.NEXT_PUBLIC_ENABLE_OAUTH === 'true' ? (session?.user?.id || 'anonymous') : 'anonymous';
 
-    const conversationId = parseInt(params.id);
+    const conversationId = parseInt((await params).id);
     const { title } = await request.json();
 
     if (!title || typeof title !== 'string') {

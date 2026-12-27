@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useRef } from 'react';
+import { use, useEffect, useState, useRef } from 'react';
 import { useSession, signIn } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -32,7 +32,8 @@ interface SharedMessage {
   connectionId?: string;
 }
 
-export default function SharedMessagePage({ params }: { params: { token: string } }) {
+export default function SharedMessagePage({ params }: { params: Promise<{ token: string }> }) {
+  const { token } = use(params);
   const { data: session, status } = useSession();
   const router = useRouter();
   const { toast } = useToast();
@@ -66,7 +67,7 @@ export default function SharedMessagePage({ params }: { params: { token: string 
   useEffect(() => {
     const fetchMessage = async () => {
       try {
-        const response = await fetch(`/api/messages/shared/${params.token}`);
+        const response = await fetch(`/api/messages/shared/${token}`);
         const data = await response.json();
         
         if (data.error) {
@@ -92,7 +93,7 @@ export default function SharedMessagePage({ params }: { params: { token: string 
     };
 
     fetchMessage();
-  }, [params.token]);
+  }, [token]);
 
   const handleSqlSave = async (sqlIndex: number) => {
     if (!message || !editedSql[`editedSql_${sqlIndex}`]) return;
@@ -117,7 +118,7 @@ export default function SharedMessagePage({ params }: { params: { token: string 
       
       const updatedContent = updatedParts.join('');
 
-      const response = await fetch(`/api/messages/shared/${params.token}`, {
+      const response = await fetch(`/api/messages/shared/${token}`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

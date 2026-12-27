@@ -191,9 +191,6 @@ export default function SettingsPage() {
     } else if (selectedProvider === "Ollama") {
       if (!config.ollama?.endpoint) errors["ollama-endpoint"] = "Endpoint is required.";
       if (!config.ollama?.model) errors["ollama-model"] = "Model is required.";
-    } else if (selectedProvider === "LM Studio") {
-      if (!config.lmStudio?.endpoint) errors["lmstudio-endpoint"] = "Endpoint is required.";
-      if (!config.lmStudio?.model) errors["lmstudio-model"] = "Model is required.";
     } else if (selectedProvider === "Claude" && config.claude.mode === "Custom") {
       if (!config.claude?.endpoint) errors["claude-endpoint"] = "Endpoint is required.";
       if (!config.claude?.apiKey) errors["claude-api-key"] = "API Key is required.";

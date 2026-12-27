@@ -3,9 +3,9 @@ import sqlite3 from "sqlite3";
 import { open, Database as SQLiteDatabase } from "sqlite";
 import pg from "pg";
 import QueryStream from 'pg-query-stream';
-import mysqlStreaming from "mysql2";
+import mysqlStreaming, { type Connection as MySQLCallbackConnection } from "mysql2";
 import mysql from "mysql2/promise";
-import mariadb from "mariadb";
+import mariadb, { type Connection as MariaDBConnection } from "mariadb";
 import util from 'util';
 import { execFile } from 'child_process';
 import path from 'path';
@@ -1082,7 +1082,7 @@ export async function getDatabaseSchema(connection: DatabaseConnection): Promise
   return schema;
 }
 
-async function getMySQLSchema(connection: mysql.Connection, dbName: string): Promise<string> {
+async function getMySQLSchema(connection: MySQLCallbackConnection, dbName: string): Promise<string> {
   const queryString = mysql.format("SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'BASE TABLE'", dbName);
   const [tables] = await new Promise<any[]>((resolve, reject) => {
     connection.query(queryString, (err: any, results: any) => {
@@ -1143,7 +1143,7 @@ async function getMySQLSchema(connection: mysql.Connection, dbName: string): Pro
   return schema;
 }
 
-async function getMariaDBSchema(connection: mariadb.Connection, dbName: string): Promise<string> {
+async function getMariaDBSchema(connection: MariaDBConnection, dbName: string): Promise<string> {
   const tables = await connection.query(`
     SELECT TABLE_NAME
     FROM INFORMATION_SCHEMA.TABLES
@@ -1394,7 +1394,7 @@ export async function saveDatabaseConnection(connection: DatabaseConnection, use
       connection.tag || null, // Convert undefined to null for MySQL
       now,
       now
-    ] as const;
+    ];
 
     if (databaseConfig.type === 'mysql') {
       const [result] = await (db as mysql.Pool).execute(
