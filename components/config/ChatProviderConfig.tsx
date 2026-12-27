@@ -6,7 +6,7 @@ import {Label} from "@/components/ui/label";
 import {CardContent} from "@/components/ui/card";
 import {Button} from "@/components/ui/button";
 import {Loader2} from "lucide-react";
-import {useChatProviderConfig} from "@/app/context/ChatProviderConfigContext";
+import {useChatProviderConfig, withSupportedProvider} from "@/app/context/ChatProviderConfigContext";
 import Cookies from "js-cookie";
 
 function ChatProviderConfig() {
@@ -16,7 +16,6 @@ function ChatProviderConfig() {
     const [testResult, setTestResult] = useState<string | null>(null);
     const [isTesting, setIsTesting] = useState(false);
     const [ollamaModels, setOllamaModels] = useState<string[]>([]);
-    const [lmStudioModels, setLMStudioModels] = useState<string[]>([]);
 
     const BASE_PATH =  process.env.NEXT_PUBLIC_BASE_PATH;
 
@@ -47,34 +46,17 @@ function ChatProviderConfig() {
         return null;
     };
 
-    const getLMStudioModelsFromCookie = (): any | null => {
-        const cookieValue = Cookies.get("lmStudioModels");
-        if (cookieValue) {
-            try {
-                return decodeURIComponent(cookieValue);
-            } catch (error) {
-                console.error("Failed to parse lmStudioModels cookie:", error);
-                return null;
-            }
-        }
-        return null;
-    };
-
     // Load cached configuration and models from cookies on component mount
     useEffect(() => {
         const loadFromCookies = async () => {
             const chatProviderConfigCookie = getChatProviderConfigFromCookie();
             const ollamaModelsCookie = getOllamaModelsFromCookie();
-            const lmStudioModelsCookie = getLMStudioModelsFromCookie();
 
             if (chatProviderConfigCookie) {
-                setProviderConfig(chatProviderConfigCookie)
+                setProviderConfig(withSupportedProvider(chatProviderConfigCookie))
             }
             if (ollamaModelsCookie) {
                 setOllamaModels(ollamaModelsCookie.split(','))
-            }
-            if (lmStudioModelsCookie) {
-                setLMStudioModels(lmStudioModelsCookie.split(','))
             }
 
             // Fetch local Ollama models if the provider is Ollama and type is Local
@@ -84,17 +66,11 @@ function ChatProviderConfig() {
             ) {
                 await fetchOllamaModels();
             }
-            // Fetch LM Studio models if the provider is LM Studio
-            if (
-                chatProviderConfigCookie?.selectedProvider === "LM Studio"
-            ) {
-                await fetchLMStudioModels();
-            }
         };
 
         loadFromCookies();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [setProviderConfig, setOllamaModels, setLMStudioModels]);
+    }, [setProviderConfig, setOllamaModels]);
 
     const fetchOllamaModels = async () => {
         try {
@@ -129,46 +105,13 @@ function ChatProviderConfig() {
         }
     };
 
-    const fetchLMStudioModels = async () => {
-        try {
-            const endpoint = providerConfig.config.lmStudio?.endpoint;
-            if (!endpoint) {
-                setFormErrors((prev) => ({
-                    ...prev,
-                    "ollama-endpoint": "LM Studio endpoint is required to fetch models.",
-                }));
-                return;
-            }
-
-            const res = await fetch(`/api/provider/lmstudio?endpoint=${encodeURIComponent(endpoint)}`);
-            if (!res.ok) {
-                throw new Error("Failed to fetch LM Studio models.");
-            }
-
-            const data = await res.json();
-            setLMStudioModels(data.models || []);
-
-            // Save models to cookies
-            const encodedModels = encodeURIComponent(data.models || []);
-            Cookies.set("lmStudioModels", encodedModels, {
-                path: "/",
-                expires: 1 / 24, // 1 hour
-                secure: true,
-                sameSite: "strict",
-            });
-        } catch (error) {
-            console.error("Error fetching LM Studio models:", error);
-            setLMStudioModels([]);
-        }
-    };
-
     const RequiredLabel = ({ htmlFor, children }: { htmlFor: string, children: React.ReactNode }) => (
         <Label htmlFor={htmlFor} className="flex items-center mb-2">
             {children} <span className="text-red-500 ml-1">*</span>
         </Label>
     );
 
-    const handleProviderChange = (provider: "Azure OpenAI" | "Ollama" | "LM Studio" | "Claude" | "OpenAI") => {
+    const handleProviderChange = (provider: "Azure OpenAI" | "Ollama" | "Claude" | "OpenAI") => {
         setProviderConfig(( prevConfig) => {
             const updatedConfig = { ...prevConfig, selectedProvider: provider };
 
@@ -183,21 +126,11 @@ function ChatProviderConfig() {
                 // Fetch Ollama models when Ollama is selected
                 fetchOllamaModels();
             }
-
-            if (provider === "LM Studio") {
-                updatedConfig.config.lmStudio = {
-                    endpoint: "http://localhost:1234", // Default endpoint
-                    model: prevConfig.config.lmStudio?.model || "", // Retain model if already set
-                };
-
-                // Fetch LM Studio models when LM Studio is selected
-                fetchLMStudioModels();
-            }
             return updatedConfig;
         });
     };
 
-    const handleInputChange = (provider: "azure" | "ollama" | "lmStudio" | "claude" | "openai", field: string, value: string) => {
+    const handleInputChange = (provider: "azure" | "ollama" | "claude" | "openai", field: string, value: string) => {
         setProviderConfig((prevConfig) => ({
             ...prevConfig,
             config: {
@@ -270,19 +203,6 @@ function ChatProviderConfig() {
                     setTestResult("Connection failed. Please check your configuration.");
                     return;
                 }
-            } else if (providerConfig.selectedProvider === "LM Studio") {
-                const res = await fetch(`${BASE_PATH}/api/provider/lmstudio`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        lmStudioConfig: providerConfig.config.lmStudio,
-                        messages: [{ role: "user", content: "Test message" }],
-                    }),
-                });
-                if (res.status !== 200) {
-                    setTestResult("Connection failed. Please check your configuration.");
-                    return;
-                }
             } else if (providerConfig.selectedProvider === "OpenAI") {
                 const res = await fetch(`${BASE_PATH}/api/provider/openai`, {
                     method: 'POST',
@@ -319,13 +239,12 @@ function ChatProviderConfig() {
                     <select
                         id="provider"
                         value={providerConfig.selectedProvider}
-                        onChange={(e) => handleProviderChange(e.target.value as "Azure OpenAI" | "Ollama" | "LM Studio" | "Claude" | "OpenAI")}
+                        onChange={(e) => handleProviderChange(e.target.value as "Azure OpenAI" | "Ollama" | "Claude" | "OpenAI")}
                         className="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2 mt-2"
                     >
                         <option value="" disabled>Select a provider</option>
                         <option value="Azure OpenAI">Azure OpenAI</option>
                         <option value="Ollama">Ollama</option>
-                        <option value="LM Studio">LM Studio</option>
                         <option value="Claude">Claude</option>
                         <option value="OpenAI">OpenAI</option>
                     </select>
@@ -540,50 +459,6 @@ function ChatProviderConfig() {
                                     </div>
                                 </>
                             )}
-                </CardContent>
-            )}
-
-            {providerConfig.selectedProvider === "LM Studio" && (
-                <CardContent className="space-y-4">
-                            <div>
-                                <RequiredLabel htmlFor="lmstudio-endpoint">Endpoint</RequiredLabel>
-                                <Input
-                                    id="lmstudio-endpoint"
-                                    value={providerConfig.config.lmStudio?.endpoint || "http://localhost:1234"}
-                                    onChange={(e) => handleInputChange("lmStudio", "endpoint", e.target.value)}
-                                    onBlur={fetchLMStudioModels}
-                                    placeholder="e.g., http://localhost:1234"
-                                    className="mt-3 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm"
-                                    required
-                                />
-                                {formErrors["lmstudio-endpoint"] && (
-                                    <p className="text-red-500 text-sm mt-1">
-                                        {formErrors["lmstudio-endpoint"]}
-                                    </p>
-                                )}
-                            </div>
-                            <div>
-                                <RequiredLabel htmlFor="lmstudio-model">Model</RequiredLabel>
-                                <select
-                                    id="lmstudio-model"
-                                    value={providerConfig.config.lmStudio?.model || ""}
-                                    onChange={(e) => handleInputChange("lmStudio", "model", e.target.value)}
-                                    className="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2 mt-2"
-                                    required
-                                >
-                                    <option value="" disabled>Select a model</option>
-                                    {lmStudioModels.map((model) => (
-                                        <option key={model} value={model}>
-                                            {model}
-                                        </option>
-                                    ))}
-                                </select>
-                                {formErrors["lmstudio-model"] && (
-                                    <p className="text-red-500 text-sm mt-1">
-                                        {formErrors["lmstudio-model"]}
-                                    </p>
-                                )}
-                            </div>
                 </CardContent>
             )}
 

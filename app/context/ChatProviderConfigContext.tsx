@@ -4,7 +4,7 @@ import React, {createContext, useContext, useState, ReactNode, useEffect} from "
 import Cookies from "js-cookie";
 
 export type ProviderConfig = {
-    selectedProvider: "Azure OpenAI" | "Ollama" | "LM Studio" | "Claude" | "OpenAI";
+    selectedProvider: "Azure OpenAI" | "Ollama" | "Claude" | "OpenAI";
     config: {
         azure: {
             mode: "Built-in" | "Custom";
@@ -17,10 +17,6 @@ export type ProviderConfig = {
             type: string;
             endpoint: string;
             apiKey: string;
-            model: string;
-        };
-        lmStudio: {
-            endpoint: string;
             model: string;
         };
         claude: {
@@ -54,10 +50,6 @@ export const defaultProviderConfig: ProviderConfig = {
             apiKey: "",
             model: "",
         },
-        lmStudio: {
-            endpoint: "http://127.0.0.1:1234",
-            model: "",
-        },
         claude: {
             mode: "Built-in",
             endpoint: "",
@@ -73,6 +65,14 @@ export const defaultProviderConfig: ProviderConfig = {
     },
 };
 
+const SUPPORTED_PROVIDERS: ProviderConfig["selectedProvider"][] = ["Azure OpenAI", "Ollama", "Claude", "OpenAI"];
+
+// A saved config may name a provider that has since been removed; fall back to the default one.
+export const withSupportedProvider = (config: ProviderConfig): ProviderConfig =>
+    SUPPORTED_PROVIDERS.includes(config.selectedProvider)
+        ? config
+        : { ...config, selectedProvider: defaultProviderConfig.selectedProvider };
+
 type ChatProviderConfigContextType = {
     providerConfig: ProviderConfig;
     setProviderConfig: React.Dispatch<React.SetStateAction<ProviderConfig>>;
@@ -86,7 +86,7 @@ export const ChatProviderConfigProvider = ({ children }: { children: ReactNode }
     useEffect(() => {
         const sessionCookie = decodeURIComponent(Cookies.get("chatProviderConfig") || "");
         if (sessionCookie) {
-            setProviderConfig(JSON.parse(sessionCookie));
+            setProviderConfig(withSupportedProvider(JSON.parse(sessionCookie)));
         } else {
             setProviderConfig(defaultProviderConfig);
         }
