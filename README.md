@@ -16,7 +16,7 @@ A powerful database query tool that supports natural language to SQL conversion.
 
 ### Prerequisites
 
-- Node.js 18.x or later
+- Node.js 22.x or later
 - (Optional) GitHub Enterprise account for authentication
 - (Optional) MySQL database if not using default SQLite
 

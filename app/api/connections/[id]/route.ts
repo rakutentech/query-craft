@@ -6,13 +6,13 @@ import { authOptions } from '@/app/lib/auth';
 
 export async function DELETE(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const session = await getServerSession(authOptions);
     const userId = process.env.NEXT_PUBLIC_ENABLE_OAUTH === 'true' ? (session?.user?.id || 'anonymous') : 'anonymous';
 
-    const id = parseInt(params.id, 10);
+    const id = parseInt((await params).id, 10);
 
     if (isNaN(id)) {
       return NextResponse.json({ error: 'Invalid connection ID' }, { status: 400 });
