@@ -898,6 +898,7 @@ export async function executeQueryStream(sql: string, connectionId: number, user
                 resolve({
                   queryStream,
                   release: () => conn.release(),
+                  discard: () => conn.destroy(),
                 });
               } catch (queryErr) {
                 conn.release();
@@ -939,6 +940,7 @@ export async function executeQueryStream(sql: string, connectionId: number, user
             return {
               queryStream,
               release: () => conn.release(),
+              discard: () => conn.destroy(),
             };
           } catch (queryErr) {
             conn.release();
@@ -978,6 +980,7 @@ export async function executeQueryStream(sql: string, connectionId: number, user
             return {
               queryStream,
               release: () => conn.release(),
+              discard: () => conn.destroy(),
             };
           } catch (queryErr) {
             conn.release();

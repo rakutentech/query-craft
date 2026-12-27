@@ -39,15 +39,19 @@ async function readAllLines(stream: ReadableStream<Uint8Array>): Promise<any[]> 
     .map((line) => JSON.parse(line));
 }
 
-test('streams rows as NDJSON with BigInt/JSON-string handling and releases connection once on end', async () => {
+test('streams rows as NDJSON with BigInt/JSON-string handling and releases (not discards) connection on end', async () => {
   const mockStream = new MockQueryStream();
   let releaseCount = 0;
+  let discardCount = 0;
 
   const stream = createRateLimitedQueryStream({
     acquireStream: async () => ({
       queryStream: mockStream,
       release: () => {
         releaseCount++;
+      },
+      discard: () => {
+        discardCount++;
       },
     }),
   });
@@ -65,17 +69,22 @@ test('streams rows as NDJSON with BigInt/JSON-string handling and releases conne
     { id: 2, payload: [1, 2, 3] },
   ]);
   assert.equal(releaseCount, 1);
+  assert.equal(discardCount, 0);
 });
 
-test('releases connection once when queryStream emits an error (MariaDB leak regression)', async () => {
+test('releases (not discards) connection once when queryStream emits an error', async () => {
   const mockStream = new MockQueryStream();
   let releaseCount = 0;
+  let discardCount = 0;
 
   const stream = createRateLimitedQueryStream({
     acquireStream: async () => ({
       queryStream: mockStream,
       release: () => {
         releaseCount++;
+      },
+      discard: () => {
+        discardCount++;
       },
     }),
   });
@@ -92,6 +101,7 @@ test('releases connection once when queryStream emits an error (MariaDB leak reg
     { error: 'ER_BAD_FIELD_ERROR: Unknown column' },
   ]);
   assert.equal(releaseCount, 1);
+  assert.equal(discardCount, 0);
 });
 
 test('emits error NDJSON and closes cleanly when acquireStream rejects', async () => {
@@ -105,9 +115,10 @@ test('emits error NDJSON and closes cleanly when acquireStream rejects', async (
   assert.deepEqual(lines, [{ error: 'Pool exhausted' }]);
 });
 
-test('destroys queryStream, clears pending rate-limit timer, and releases connection on cancel', async () => {
+test('discards (not releases) connection, destroys queryStream, and clears timer on cancel', async () => {
   const mockStream = new MockQueryStream();
   let releaseCount = 0;
+  let discardCount = 0;
 
   const stream = createRateLimitedQueryStream({
     rateLimit: 1,
@@ -116,6 +127,9 @@ test('destroys queryStream, clears pending rate-limit timer, and releases connec
       queryStream: mockStream,
       release: () => {
         releaseCount++;
+      },
+      discard: () => {
+        discardCount++;
       },
     }),
   });
@@ -133,18 +147,46 @@ test('destroys queryStream, clears pending rate-limit timer, and releases connec
 
   await reader.cancel();
   assert.equal(mockStream.destroyed, true);
-  assert.equal(releaseCount, 1);
+  assert.equal(discardCount, 1);
+  assert.equal(releaseCount, 0);
 
   // Wait past intervalMs to verify the cleared timer does not throw or resume
   await new Promise((r) => setTimeout(r, 110));
   assert.equal(mockStream.paused, true);
+  assert.equal(discardCount, 1);
+  assert.equal(releaseCount, 0);
+});
+
+test('falls back to release on cancel when discard is not provided (e.g. pg)', async () => {
+  const mockStream = new MockQueryStream();
+  let releaseCount = 0;
+
+  const stream = createRateLimitedQueryStream({
+    acquireStream: async () => ({
+      queryStream: mockStream,
+      release: () => {
+        releaseCount++;
+      },
+    }),
+  });
+
+  const reader = stream.getReader();
+  await new Promise((r) => setTimeout(r, 10));
+
+  await reader.cancel();
+  assert.equal(mockStream.destroyed, true);
   assert.equal(releaseCount, 1);
 });
 
-test('cleans up immediately if cancelled while acquireStream is still pending', async () => {
+test('cleans up immediately and attaches error listener if cancelled while acquireStream is pending', async () => {
   const mockStream = new MockQueryStream();
   let releaseCount = 0;
-  let resolveAcquire!: (val: { queryStream: QueryResultStream; release: () => void }) => void;
+  let discardCount = 0;
+  let resolveAcquire!: (val: {
+    queryStream: QueryResultStream;
+    release: () => void;
+    discard?: () => void;
+  }) => void;
 
   const stream = createRateLimitedQueryStream({
     acquireStream: () =>
@@ -161,16 +203,26 @@ test('cleans up immediately if cancelled while acquireStream is still pending', 
     release: () => {
       releaseCount++;
     },
+    discard: () => {
+      discardCount++;
+    },
   });
 
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(mockStream.destroyed, true);
-  assert.equal(releaseCount, 1);
+  assert.equal(discardCount, 1);
+  assert.equal(releaseCount, 0);
+
+  // Emitting a late error after destroy() must not throw an unhandled 'error' event
+  assert.doesNotThrow(() => {
+    mockStream.emit('error', new Error('late socket error'));
+  });
 });
 
 test('error while rate-limited cancels pending timer and does not enqueue after close', async () => {
   const mockStream = new MockQueryStream();
   let releaseCount = 0;
+  let discardCount = 0;
 
   const stream = createRateLimitedQueryStream({
     rateLimit: 1,
@@ -179,6 +231,9 @@ test('error while rate-limited cancels pending timer and does not enqueue after 
       queryStream: mockStream,
       release: () => {
         releaseCount++;
+      },
+      discard: () => {
+        discardCount++;
       },
     }),
   });
@@ -196,8 +251,10 @@ test('error while rate-limited cancels pending timer and does not enqueue after 
     { error: 'Connection lost' },
   ]);
   assert.equal(releaseCount, 1);
+  assert.equal(discardCount, 0);
 
   // Wait past intervalMs to ensure no unhandled timer error occurs
   await new Promise((r) => setTimeout(r, 90));
   assert.equal(releaseCount, 1);
+  assert.equal(discardCount, 0);
 });

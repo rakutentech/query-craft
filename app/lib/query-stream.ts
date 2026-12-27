@@ -10,6 +10,12 @@ export interface QueryResultStream {
 export interface AcquiredQueryStream {
   queryStream: QueryResultStream;
   release: () => void;
+  /**
+   * Optional teardown callback used when the stream is cancelled mid-flight
+   * (e.g. `conn.destroy()` for mysql2/mariadb to avoid returning a busy/paused
+   * connection to the pool). Falls back to `release` if omitted.
+   */
+  discard?: () => void;
 }
 
 export interface RateLimitedQueryStreamOptions {
@@ -71,15 +77,24 @@ export function createRateLimitedQueryStream({
 
   const pendingRows: any[] = [];
   let closed = false;
-  let released = false;
+  let settled = false;
   let pendingTimer: ReturnType<typeof setTimeout> | null = null;
   let activeQueryStream: QueryResultStream | null = null;
   let releaseFn: (() => void) | null = null;
+  let discardFn: (() => void) | null = null;
 
   const safeRelease = () => {
-    if (!released && releaseFn) {
-      released = true;
+    if (!settled && releaseFn) {
+      settled = true;
       releaseFn();
+    }
+  };
+
+  const safeDiscard = () => {
+    const fn = discardFn ?? releaseFn;
+    if (!settled && fn) {
+      settled = true;
+      fn();
     }
   };
 
@@ -101,15 +116,29 @@ export function createRateLimitedQueryStream({
         // Ignore stream destroy errors during teardown
       }
     }
-    safeRelease();
+    safeDiscard();
   };
 
   return new ReadableStream<Uint8Array>({
     async start(controller) {
       try {
-        const { queryStream, release } = await acquireStream();
+        const { queryStream, release, discard } = await acquireStream();
         activeQueryStream = queryStream;
         releaseFn = release;
+        discardFn = discard ?? null;
+
+        // Attach error listener before checking `closed` so any late error emitted
+        // after destroy() on a cancelled stream is safely handled.
+        queryStream.on('error', (err: any) => {
+          if (closed) return;
+          closed = true;
+          clearPendingTimer();
+          pendingRows.length = 0;
+          console.error("Error executing query:", err?.message ?? err);
+          controller.enqueue(encoder.encode(JSON.stringify({ error: err?.message ?? String(err) }) + "\n"));
+          controller.close();
+          safeRelease();
+        });
 
         // If the consumer cancelled while acquireStream() was awaiting, tear down immediately.
         if (closed) {
@@ -152,17 +181,6 @@ export function createRateLimitedQueryStream({
           while (pendingRows.length > 0) {
             controller.enqueue(encoder.encode(JSON.stringify(pendingRows.shift(), jsonBigIntReplacer) + "\n"));
           }
-          controller.close();
-          safeRelease();
-        });
-
-        queryStream.on('error', (err: any) => {
-          if (closed) return;
-          closed = true;
-          clearPendingTimer();
-          pendingRows.length = 0;
-          console.error("Error executing query:", err?.message ?? err);
-          controller.enqueue(encoder.encode(JSON.stringify({ error: err?.message ?? String(err) }) + "\n"));
           controller.close();
           safeRelease();
         });
