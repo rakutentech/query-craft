@@ -31,7 +31,6 @@
     "@tanstack/react-table": "^8.21.3",
     "@types/js-cookie": "^3.0.6",
     "@types/uuid": "^10.0.0",
-    "bufferutil": "^4.0.9",
     "class-variance-authority": "^0.7.0",
     "clsx": "^2.1.1",
     "date-fns": "^3.6.0",
@@ -53,7 +52,6 @@
     "sqlite": "^5.1.1",
     "sqlite3": "^6.0.1",
     "tailwind-merge": "^2.5.2",
-    "utf-8-validate": "^6.0.5",
     "uuid": "^11.1.0",
     "ws": "^8.23.0"
   },
@@ -77,5 +75,9 @@
       "postcss": "$postcss"
     },
     "tar": "^8.0.2"
+  },
+  "optionalDependencies": {
+    "bufferutil": "^4.0.9",
+    "utf-8-validate": "^6.0.5"
   }
 }
