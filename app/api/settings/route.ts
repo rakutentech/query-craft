@@ -26,6 +26,9 @@ export async function POST(request: NextRequest) {
     const data = await request.json();
     const { aiSettings, databaseConnections } = data;
     const invalidConnections = databaseConnections.filter((conn: DatabaseConnection) => {
+      if (conn.dbDriver === 'prisma') {
+        return !conn.projectName || !conn.dbDriver;
+      }
       return !conn.projectName || !conn.dbDriver || !conn.dbHost || !conn.dbPort ||
              !conn.dbUsername || !conn.dbPassword || !conn.dbName;
     });
